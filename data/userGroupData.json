@@ -1,0 +1,37 @@
+{
+  "users": [],
+  "groups": [],
+  "antilink": {
+    "120363432738980702@g.us": {
+      "enabled": true,
+      "action": "delete"
+    },
+    "120363414557040493@g.us": {
+      "enabled": true,
+      "action": "kick"
+    }
+  },
+  "antibadword": {},
+  "warnings": {
+    "120363414557040493@g.us": {
+      "212996471148687@lid": 1
+    }
+  },
+  "sudo": [],
+  "welcome": {
+    "120363432738980702@g.us": {
+      "enabled": true
+    },
+    "1203634302345190@g.us": {
+      "enabled": true
+    },
+    "120363430263345190@g.us": {
+      "enabled": true
+    }
+  },
+  "chatbot": {
+    "global_dm": false,
+    "120363432738980702@g.us": true
+  },
+  "autoReaction": true
+}
