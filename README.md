@@ -4,11 +4,7 @@
 
 **Created by Eng. Frank**
 
-\<p align="center">
-&#x20; \<a href="[https://bot-hosting.net/deploy?source=github&repo=Cheriuyot-Frankline/ULTIMATE_100&branch=main&name=ULTIMATE_100](https://bot-hosting.net/deploy?source=github\&repo=Cheriuyot-Frankline/ULTIMATE_100\&branch=main\&name=ULTIMATE_100)">
-&#x20;   \<img src="[https://img.shields.io/badge/DEPLOY%20NOW-BOT--HOSTING-00C853?style=for-the-badge&logo=github&logoColor=white](https://img.shields.io/badge/DEPLOY%20NOW-BOT--HOSTING-00C853?style=for-the-badge\&logo=github\&logoColor=white)" alt="Deploy on Bot-Hosting">
-&#x20; \</a>
-\</p>
+[![DEPLOY NOW](https://img.shields.io/badge/DEPLOY%20NOW-BOT--HOSTING-00C853?style=for-the-badge&logo=github&logoColor=white)](https://bot-hosting.net/deploy?source=github&repo=Cheriuyot-Frankline/ULTIMATE_100&branch=main&name=ULTIMATE_100)
 
 ---
 
@@ -45,7 +41,7 @@ npm start
 
 Click the button below to deploy ULTIMATE_100 using Bot-Hosting.
 
-\<p align="center">   \<a href="[https://bot-hosting.net/deploy?source=github&repo=Cheriuyot-Frankline/ULTIMATE_100&branch=main&name=ULTIMATE_100](https://bot-hosting.net/deploy?source=github\&repo=Cheriuyot-Frankline/ULTIMATE_100\&branch=main\&name=ULTIMATE_100)">     \<img src="[https://img.shields.io/badge/DEPLOY%20ON-BOT--HOSTING-00C853?style=for-the-badge&logo=github&logoColor=white](https://img.shields.io/badge/DEPLOY%20ON-BOT--HOSTING-00C853?style=for-the-badge\&logo=github\&logoColor=white)" alt="Deploy on Bot-Hosting">   \</a> \</p>
+[![DEPLOY ON BOT-HOSTING](https://img.shields.io/badge/DEPLOY%20ON-BOT--HOSTING-00C853?style=for-the-badge&logo=github&logoColor=white)](https://bot-hosting.net/deploy?source=github&repo=Cheriuyot-Frankline/ULTIMATE_100&branch=main&name=ULTIMATE_100)
 
 **Important:** Configure required environment variables and follow the deployment setup instructions before starting the application.
 
@@ -59,6 +55,8 @@ GitHub: [Cheriuyot-Frankline](https://github.com/Cheriuyot-Frankline)
 
 ---
 
-\<p align="center">
-&#x20; Made with 💚 by \<b>Eng. Frank\</b>
-\</p>
+<div align="center">
+
+**Made with 💚 by Eng. Frank**
+
+</div>
