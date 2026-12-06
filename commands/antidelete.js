@@ -1,8 +1,13 @@
+/**
+ * - ULTIMATE_100 - WhatsApp Bot
+ * - Antidelete Manager & Media Recovery
+ */
+
 const fs = require('fs');
-const path  = require('path');
-const { tmpdir } = require('os');
+const path = require('path');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const { writeFile } = require('fs/promises');
+const isOwnerOrSudo = require('../lib/isOwner');
 
 const messageStore = new Map();
 const CONFIG_PATH = path.join(__dirname, '../data/antidelete.json');
@@ -11,6 +16,17 @@ const TEMP_MEDIA_DIR = path.join(__dirname, '../tmp');
 // Ensure tmp dir exists
 if (!fs.existsSync(TEMP_MEDIA_DIR)) {
     fs.mkdirSync(TEMP_MEDIA_DIR, { recursive: true });
+}
+
+// Helper to format card messages matching ULTIMATE_100 design
+function formatCardMessage(titleLines) {
+    const content = titleLines.map(line => `┃ ${line}`).join('\n');
+    return (
+        `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
+        `${content}\n` +
+        `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
+        `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀ᴛᴇ_𝟏𝟎𝟎_`
+    );
 }
 
 // Function to get folder size in MB
@@ -26,14 +42,13 @@ const getFolderSizeInMB = (folderPath) => {
             }
         }
 
-        return totalSize / (1024 * 1024); // Convert bytes to MB
-    } catch (err) {
-        console.error('Error getting folder size:', err);
+        return totalSize / (1024 * 1024);
+    } catch {
         return 0;
     }
 };
 
-// Function to clean temp folder if size exceeds threshold
+// Function to clean temp folder if size exceeds threshold (200MB)
 const cleanTempFolderIfLarge = () => {
     try {
         const sizeMB = getFolderSizeInMB(TEMP_MEDIA_DIR);
@@ -44,9 +59,7 @@ const cleanTempFolderIfLarge = () => {
                 try { fs.unlinkSync(filePath); } catch {}
             }
         }
-    } catch (err) {
-        console.error('Temp cleanup error:', err);
-    }
+    } catch {}
 };
 
 setInterval(cleanTempFolderIfLarge, 60 * 1000);
@@ -54,7 +67,7 @@ setInterval(cleanTempFolderIfLarge, 60 * 1000);
 function loadAntideleteConfig() {
     try {
         if (!fs.existsSync(CONFIG_PATH)) return { enabled: false };
-        return JSON.parse(fs.readFileSync(CONFIG_PATH));
+        return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     } catch {
         return { enabled: false };
     }
@@ -62,73 +75,103 @@ function loadAntideleteConfig() {
 
 function saveAntideleteConfig(config) {
     try {
+        const dir = path.dirname(CONFIG_PATH);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
     } catch (err) {
-        console.error('Config save error:', err);
+        console.error('[ANTIDELETE] Config save error:', err);
     }
 }
-
-const isOwnerOrSudo = require('../lib/isOwner');
 
 // Command Handler
 async function handleAntideleteCommand(sock, chatId, message, match) {
-    const senderId = message.key.participant || message.key.remoteJid;
-    const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
-    
-    if (!message.key.fromMe && !isOwner) {
-        return sock.sendMessage(chatId, { text: '*Only the bot owner can use this command.*' }, { quoted: message });
-    }
-
-    const config = loadAntideleteConfig();
-
-    if (!match) {
-        const text = `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
-                     `┃ 🛡️ *Antidelete Manager*\n` +
-                     `┃ • *Status:* ${config.enabled ? 'Enabled ✅' : 'Disabled ❌'}\n` +
-                     `┣━━━━━━━━━━━━━━━━━━━┫\n` +
-                     `┃ • \`.antidelete on\` - Enable\n` +
-                     `┃ • \`.antidelete off\` - Disable\n` +
-                     `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
-                     `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀ᴛᴇ_𝟏𝟎𝟎_`;
-
-        return sock.sendMessage(chatId, { text }, { quoted: message });
-    }
-
-    if (match === 'on') {
-        config.enabled = true;
-    } else if (match === 'off') {
-        config.enabled = false;
-    } else {
-        return sock.sendMessage(chatId, { text: '*Invalid command. Use .antidelete to see usage.*' }, { quoted: message });
-    }
-
-    saveAntideleteConfig(config);
-
-    const successText = `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
-                        `┃ 🛡️ *Antidelete Updated*\n` +
-                        `┃ • *Status:* ${match === 'on' ? 'Enabled ✅' : 'Disabled ❌'}\n` +
-                        `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
-                        `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀ᴛᴇ_𝟏𝟎𝟎_`;
-
-    return sock.sendMessage(chatId, { text: successText }, { quoted: message });
-}
-
-// Helper to safely download media with fallback
-async function downloadMedia(mediaMessage, type) {
     try {
-        const stream = await downloadContentFromMessage(mediaMessage, type);
-        let buffer = Buffer.from([]);
-        for await (const chunk of stream) {
-            buffer = Buffer.concat([buffer, chunk]);
+        const senderId = message.key.participant || message.key.remoteJid;
+        const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
+        
+        if (!message.key.fromMe && !isOwner) {
+            const errCard = formatCardMessage([
+                '❌ *Access Denied*',
+                '⚠️ Only the bot owner can use this command.'
+            ]);
+            return sock.sendMessage(chatId, { text: errCard }, { quoted: message });
         }
-        return buffer;
+
+        const config = loadAntideleteConfig();
+        const action = (match || '').trim().toLowerCase();
+
+        if (!action) {
+            const statusCard = formatCardMessage([
+                '🛡️ *Antidelete Manager*',
+                `• *Status:* ${config.enabled ? 'Enabled ✅' : 'Disabled ❌'}`,
+                '┣━━━━━━━━━━━━━━━━━━━┫',
+                '• `.antidelete on` - Enable',
+                '• `.antidelete off` - Disable'
+            ]);
+            return sock.sendMessage(chatId, { text: statusCard }, { quoted: message });
+        }
+
+        if (action === 'on' || action === 'enable') {
+            config.enabled = true;
+        } else if (action === 'off' || action === 'disable') {
+            config.enabled = false;
+        } else {
+            const invalidCard = formatCardMessage([
+                '❌ *Invalid Option*',
+                '⚠️ Use `.antidelete on` or `.antidelete off`'
+            ]);
+            return sock.sendMessage(chatId, { text: invalidCard }, { quoted: message });
+        }
+
+        saveAntideleteConfig(config);
+
+        const successCard = formatCardMessage([
+            '🛡️ *Antidelete Updated*',
+            `• *Status:* ${config.enabled ? 'Enabled ✅' : 'Disabled ❌'}`
+        ]);
+        return sock.sendMessage(chatId, { text: successCard }, { quoted: message });
+
     } catch (err) {
-        console.error(`Failed to download ${type}:`, err);
-        return null;
+        console.error('[ANTIDELETE] Command error:', err);
     }
 }
 
-// Store incoming messages
+// On-demand media downloader and decryptor
+async function downloadAndSaveMedia(mediaMessage, type, messageId) {
+    try {
+        if (!mediaMessage || !mediaMessage.mediaKey) {
+            console.warn(`[ANTIDELETE] Missing mediaKey for ${type} message.`);
+            return '';
+        }
+
+        const stream = await downloadContentFromMessage(mediaMessage, type);
+        const chunks = [];
+
+        for await (const chunk of stream) {
+            if (chunk && chunk.length) {
+                chunks.push(Buffer.from(chunk));
+            }
+        }
+
+        if (chunks.length === 0) return '';
+
+        const buffer = Buffer.concat(chunks);
+        let ext = 'jpg';
+        if (type === 'video') ext = 'mp4';
+        else if (type === 'sticker') ext = 'webp';
+        else if (type === 'audio') ext = mediaMessage.mimetype?.includes('ogg') ? 'ogg' : 'mp3';
+
+        const mediaPath = path.join(TEMP_MEDIA_DIR, `${messageId}.${ext}`);
+        await writeFile(mediaPath, buffer);
+        return mediaPath;
+
+    } catch (err) {
+        console.error(`[ANTIDELETE] Failed to download ${type}:`, err.message);
+        return '';
+    }
+}
+
+// Store incoming messages without crashing on missing keys
 async function storeMessage(sock, message) {
     try {
         const config = loadAntideleteConfig();
@@ -138,100 +181,87 @@ async function storeMessage(sock, message) {
         const messageId = message.key.id;
         let content = '';
         let mediaType = '';
-        let mediaPath = '';
         let isViewOnce = false;
 
         const sender = message.key.participant || message.key.remoteJid;
 
-        // Check ViewOnce containers
         const viewOnceContainer = message.message?.viewOnceMessageV2?.message || message.message?.viewOnceMessage?.message;
         let targetMediaObj = viewOnceContainer || message.message;
 
         if (viewOnceContainer) isViewOnce = true;
 
+        let rawMediaMessage = null;
+
         if (targetMediaObj?.imageMessage) {
             mediaType = 'image';
             content = targetMediaObj.imageMessage.caption || '';
-            const buffer = await downloadMedia(targetMediaObj.imageMessage, 'image');
-            if (buffer && buffer.length > 0) {
-                mediaPath = path.join(TEMP_MEDIA_DIR, `${messageId}.jpg`);
-                await writeFile(mediaPath, buffer);
-            }
+            rawMediaMessage = targetMediaObj.imageMessage;
         } else if (targetMediaObj?.videoMessage) {
             mediaType = 'video';
             content = targetMediaObj.videoMessage.caption || '';
-            const buffer = await downloadMedia(targetMediaObj.videoMessage, 'video');
-            if (buffer && buffer.length > 0) {
-                mediaPath = path.join(TEMP_MEDIA_DIR, `${messageId}.mp4`);
-                await writeFile(mediaPath, buffer);
-            }
+            rawMediaMessage = targetMediaObj.videoMessage;
         } else if (targetMediaObj?.stickerMessage) {
             mediaType = 'sticker';
-            const buffer = await downloadMedia(targetMediaObj.stickerMessage, 'sticker');
-            if (buffer && buffer.length > 0) {
-                mediaPath = path.join(TEMP_MEDIA_DIR, `${messageId}.webp`);
-                await writeFile(mediaPath, buffer);
-            }
+            rawMediaMessage = targetMediaObj.stickerMessage;
         } else if (targetMediaObj?.audioMessage) {
             mediaType = 'audio';
-            const mime = targetMediaObj.audioMessage.mimetype || '';
-            const ext = mime.includes('ogg') ? 'ogg' : 'mp3';
-            const buffer = await downloadMedia(targetMediaObj.audioMessage, 'audio');
-            if (buffer && buffer.length > 0) {
-                mediaPath = path.join(TEMP_MEDIA_DIR, `${messageId}.${ext}`);
-                await writeFile(mediaPath, buffer);
-            }
+            rawMediaMessage = targetMediaObj.audioMessage;
         } else if (message.message?.conversation) {
             content = message.message.conversation;
         } else if (message.message?.extendedTextMessage?.text) {
             content = message.message.extendedTextMessage.text;
         }
 
+        // Cache message and raw media object safely
         messageStore.set(messageId, {
             content,
             mediaType,
-            mediaPath,
+            rawMediaMessage,
             sender,
             group: message.key.remoteJid.endsWith('@g.us') ? message.key.remoteJid : null,
             timestamp: new Date().toISOString()
         });
 
-        // Anti-ViewOnce: forward immediately to owner
-        if (isViewOnce && mediaType && mediaPath && fs.existsSync(mediaPath)) {
+        // Anti-ViewOnce support
+        if (isViewOnce && mediaType && rawMediaMessage) {
             try {
-                const ownerNumber = sock.user.id.split(':')[0] + '@s.whatsapp.net';
-                const senderName = sender.split('@')[0];
-                const mediaOptions = {
-                    caption: `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
-                             `┃ 👁️ *Anti-ViewOnce Captured*\n` +
-                             `┃ • *From:* @${senderName}\n` +
-                             `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
-                             `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀ᴛᴇ_𝟏𝟎𝟎_`,
-                    mentions: [sender]
-                };
-                if (mediaType === 'image') {
-                    await sock.sendMessage(ownerNumber, { image: { url: mediaPath }, ...mediaOptions });
-                } else if (mediaType === 'video') {
-                    await sock.sendMessage(ownerNumber, { video: { url: mediaPath }, ...mediaOptions });
+                const mediaPath = await downloadAndSaveMedia(rawMediaMessage, mediaType, messageId);
+                if (mediaPath && fs.existsSync(mediaPath)) {
+                    const ownerNumber = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+                    const senderName = sender.split('@')[0];
+                    const mediaOptions = {
+                        caption: formatCardMessage([
+                            '👁️ *Anti-ViewOnce Captured*',
+                            `• *From:* @${senderName}`
+                        ]),
+                        mentions: [sender]
+                    };
+                    if (mediaType === 'image') {
+                        await sock.sendMessage(ownerNumber, { image: { url: mediaPath }, ...mediaOptions });
+                    } else if (mediaType === 'video') {
+                        await sock.sendMessage(ownerNumber, { video: { url: mediaPath }, ...mediaOptions });
+                    }
+                    try { fs.unlinkSync(mediaPath); } catch {}
                 }
-                try { fs.unlinkSync(mediaPath); } catch {}
             } catch (e) {
-                console.error('Anti-ViewOnce forward error:', e);
+                console.error('[ANTIDELETE] ViewOnce error:', e);
             }
         }
 
     } catch (err) {
-        console.error('storeMessage error:', err);
+        console.error('[ANTIDELETE] storeMessage error:', err);
     }
 }
 
-// Handle message deletion
+// Handle message deletion & recovery report
 async function handleMessageRevocation(sock, revocationMessage) {
     try {
         const config = loadAntideleteConfig();
         if (!config.enabled) return;
 
-        const messageId = revocationMessage.message.protocolMessage.key.id;
+        const messageId = revocationMessage.message?.protocolMessage?.key?.id;
+        if (!messageId) return;
+
         const deletedBy = revocationMessage.participant || revocationMessage.key.participant || revocationMessage.key.remoteJid;
         const ownerNumber = sock.user.id.split(':')[0] + '@s.whatsapp.net';
 
@@ -259,81 +289,67 @@ async function handleMessageRevocation(sock, revocationMessage) {
             day: '2-digit', month: '2-digit', year: 'numeric'
         });
 
-        let text = `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
-                   `┃ 🗑️ *Antidelete Report*\n` +
-                   `┃ • *Deleted By:* @${deletedBy.split('@')[0]}\n` +
-                   `┃ • *Sender:* @${senderName}\n` +
-                   `┃ • *Chat/Group:* ${groupName}\n` +
-                   `┃ • *Time:* ${time}\n` +
-                   `┣━━━━━━━━━━━━━━━━━━━┫\n`;
+        let reportLines = [
+            '🗑️ *Antidelete Report*',
+            `• *Deleted By:* @${deletedBy.split('@')[0]}`,
+            `• *Sender:* @${senderName}`,
+            `• *Chat/Group:* ${groupName}`,
+            `• *Time:* ${time}`,
+            '┣━━━━━━━━━━━━━━━━━━━┫'
+        ];
 
         if (original.content) {
-            text += `┃ • *Message:*\n${original.content}\n`;
+            reportLines.push(`• *Message:*`, original.content);
         } else {
-            text += `┃ • *Message:* [Media Attachment]\n`;
+            reportLines.push('• *Message:* [Media Attachment]');
         }
-        text += `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
-                `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎_`;
 
         await sock.sendMessage(ownerNumber, {
-            text,
+            text: formatCardMessage(reportLines),
             mentions: [deletedBy, sender]
         });
 
-        // Send media file if it exists and was successfully downloaded to disk
-        if (original.mediaType && original.mediaPath && fs.existsSync(original.mediaPath)) {
+        // Download and send media file on deletion
+        let mediaPath = '';
+        if (original.mediaType && original.rawMediaMessage) {
+            mediaPath = await downloadAndSaveMedia(original.rawMediaMessage, original.mediaType, messageId);
+        }
+
+        if (original.mediaType && mediaPath && fs.existsSync(mediaPath)) {
             const mediaOptions = {
-                caption: `╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 •≫━╾╮\n` +
-                         `┃ 📦 *Deleted Media (${original.mediaType.toUpperCase()})*\n` +
-                         `┃ • *From:* @${senderName}\n` +
-                         `╰━━━━━━━━━━━━━━━━━━━╯\n\n` +
-                         `> _⚡ ᴘᴏᴡᴇʀᴇᴅ ʙʏ 𝐔𝐋𝐓𝐈𝐌𝐀ᴛᴇ_𝟏𝟎𝟎_`,
+                caption: formatCardMessage([
+                    `📦 *Deleted Media (${original.mediaType.toUpperCase()})*`,
+                    `• *From:* @${senderName}`
+                ]),
                 mentions: [sender]
             };
 
             try {
                 switch (original.mediaType) {
                     case 'image':
-                        await sock.sendMessage(ownerNumber, {
-                            image: { url: original.mediaPath },
-                            ...mediaOptions
-                        });
+                        await sock.sendMessage(ownerNumber, { image: { url: mediaPath }, ...mediaOptions });
                         break;
                     case 'sticker':
-                        await sock.sendMessage(ownerNumber, {
-                            sticker: { url: original.mediaPath },
-                            ...mediaOptions
-                        });
+                        await sock.sendMessage(ownerNumber, { sticker: { url: mediaPath }, ...mediaOptions });
                         break;
                     case 'video':
-                        await sock.sendMessage(ownerNumber, {
-                            video: { url: original.mediaPath },
-                            ...mediaOptions
-                        });
+                        await sock.sendMessage(ownerNumber, { video: { url: mediaPath }, ...mediaOptions });
                         break;
                     case 'audio':
-                        await sock.sendMessage(ownerNumber, {
-                            audio: { url: original.mediaPath },
-                            mimetype: 'audio/mpeg',
-                            ptt: false,
-                            ...mediaOptions
-                        });
+                        await sock.sendMessage(ownerNumber, { audio: { url: mediaPath }, mimetype: 'audio/mpeg', ptt: false, ...mediaOptions });
                         break;
                 }
             } catch (err) {
-                console.error('Error sending recovered media:', err);
+                console.error('[ANTIDELETE] Error sending recovered media:', err);
             }
 
-            // Cleanup temp file
-            try {
-                fs.unlinkSync(original.mediaPath);
-            } catch {}
+            try { fs.unlinkSync(mediaPath); } catch {}
         }
 
         messageStore.delete(messageId);
 
     } catch (err) {
-        console.error('handleMessageRevocation error:', err);
+        console.error('[ANTIDELETE] handleMessageRevocation error:', err);
     }
 }
 
