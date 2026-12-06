@@ -169,17 +169,22 @@ async function handleMessages(sock, messageUpdate, printLog) {
             return;
         }
 
-        // Handle Autoread status check internally
-        await handleAutoread(sock, message);
+        
+   // Handle Autoread status check internally
+    await handleAutoread(sock, message);
 
-        if (message.message) {
-            storeMessage(sock, message);
-        }
+   // Handle deleted-message notifications first
+   if (message.message?.protocolMessage?.type === 0) {
+    await handleMessageRevocation(sock, message);
+    return;
+}
 
-        if (message.message?.protocolMessage?.type === 0) {
-            await handleMessageRevocation(sock, message);
-            return;
-        }
+   // Store normal incoming messages for Antidelete
+   if (message.message) {
+    await storeMessage(sock, message);
+}
+
+
 
         const senderId = isGroup
             ? (message.key.participant || message.participant || chatId)
