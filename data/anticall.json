@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "attempts": {
+    "212996471148687:16@lid": {
+      "count": 2,
+      "firstAttempt": 1796937184161
+    }
+  }
+}
