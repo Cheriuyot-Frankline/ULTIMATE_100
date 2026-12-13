@@ -4,18 +4,18 @@
  *
 - - Credits:
 - - - Baileys Library by @adiwajshing
-- - - Original pairing implementation retained
  */
+
+const path = require('path')
+const { join } = require('path')
+require('dotenv').config({ path: path.join(__dirname, '.env') })
 
 const fs = require('fs')
 const { rmSync } = require('fs')
 const chalk = require('chalk')
-const path = require('path')
-const { join } = require('path')
 const PhoneNumber = require('awesome-phonenumber')
 const NodeCache = require('node-cache')
 const pino = require('pino')
-const readline = require('readline')
 
 const settings = require('./settings')
 
@@ -59,32 +59,12 @@ global.botname = BOT_NAME
 global.themeemoji = '💚'
 global.creator = CREATOR
 
-// Pairing-only mode (QR disabled); set PAIR_NUMBER env or enter when prompted
-const usePairingCode = true
-const useMobile = process.argv.includes('--mobile')
-let phoneNumber = process.env.PAIR_NUMBER || settings.pairNumber || ''
 let owner = []
 
 try {
     owner = JSON.parse(fs.readFileSync(join(__dirname, 'data', 'owner.json'), 'utf8'))
 } catch (err) {
     console.warn(`[${BOT_NAME}] Could not read data/owner.json:`, err.message)
-}
-
-function normalizePhoneNumber(raw) {
-    let digits = String(raw || '').replace(/\D/g, '')
-
-    // Convert 10-digit Kenyan local numbers (07... or 01...) to 254...
-    if (/^0[17]\d{8}$/.test(digits)) {
-        digits = '254' + digits.slice(1)
-    }
-
-    return digits
-}
-
-function isValidPairingNumber(digits) {
-    // Supports Kenyan 2547/2541 (12 digits) and standard international E.164 lengths (10-15 digits)
-    return /^254[17]\d{8}$/.test(digits) || /^[1-9]\d{9,14}$/.test(digits)
 }
 
 // ------------------------------------------
@@ -180,24 +160,6 @@ const memTimer = setInterval(() => {
 memTimer.unref?.()
 
 // ------------------------------------------
-// TERMINAL INPUT
-// ------------------------------------------
-
-const rl = process.stdin.isTTY
-    ? readline.createInterface({
-        input: process.stdin,
-        output: process.stdout
-    })
-    : null
-
-const question = (text) => {
-    if (rl) {
-        return new Promise((resolve) => rl.question(text, resolve))
-    }
-    return Promise.resolve(phoneNumber || settings.pairNumber || '')
-}
-
-// ------------------------------------------
 // START BOT
 // ------------------------------------------
 
@@ -211,16 +173,23 @@ async function startUltimate100() {
         log.connection('Initializing WhatsApp connection...')
 
         const sessionPath = path.join(__dirname, 'session')
-        const sessionId = String(process.env.SESSION_ID || settings.sessionId || '').trim()
+        const sessionId = String(process.env.SESSION_ID || '').trim()
 
-        // Restore session into ./session when SESSION_ID is set; otherwise use existing terminal flow
-        if (sessionId) {
-            const restoreResult = restoreSessionFromEnv(sessionPath, sessionId)
-            if (restoreResult.restored) {
-                log.success(`Restored ${restoreResult.filesRestored} session file(s) from SESSION_ID.`)
-            } else if (restoreResult.reason !== 'already_exists') {
-                log.warning(`SESSION_ID restore skipped: ${restoreResult.reason}`)
-            }
+        if (!sessionId) {
+            log.error('SESSION_ID is missing in .env. Set SESSION_ID in .env to link the bot.')
+            isStarting = false
+            process.exit(1)
+        }
+
+        const restoreResult = restoreSessionFromEnv(sessionPath, sessionId)
+        if (restoreResult.restored) {
+            log.success(`Restored ${restoreResult.filesRestored} session file(s) from .env SESSION_ID.`)
+        } else if (restoreResult.reason === 'already_exists') {
+            log.info('Using existing session files in ./session.')
+        } else {
+            log.error(`Failed to restore SESSION_ID from .env: ${restoreResult.reason}`)
+            isStarting = false
+            process.exit(1)
         }
 
         const { version } = await fetchLatestBaileysVersion()
@@ -379,64 +348,6 @@ async function startUltimate100() {
         sock.serializeM = (m) => smsg(sock, m, store)
 
         // ------------------------------------------
-        // PHONE NUMBER PAIRING (QR DISABLED)
-        // ------------------------------------------
-
-        let pairingRequested = false
-
-        async function triggerPairingCode() {
-            if (pairingRequested || sock.authState.creds.registered) return
-            pairingRequested = true
-
-            if (useMobile) {
-                throw new Error('Cannot use pairing code with mobile api')
-            }
-
-            let targetNumber = global.phoneNumber || phoneNumber
-
-            if (!targetNumber) {
-                targetNumber = await question(
-                    chalk.bgBlack(
-                        chalk.greenBright(
-                            `[${BOT_NAME}] Enter your WhatsApp number\nFormat: 2547XXXXXXXX or 2541XXXXXXXX (without + or spaces): `
-                        )
-                    )
-                )
-            }
-
-            targetNumber = normalizePhoneNumber(targetNumber)
-
-            if (!isValidPairingNumber(targetNumber)) {
-                log.error('Invalid phone number. Enter full international number like 2547XXXXXXXX or 2541XXXXXXXX.')
-                isStarting = false
-                process.exit(1)
-            }
-
-            await delay(2000)
-
-            try {
-                let code = await sock.requestPairingCode(targetNumber)
-                code = code?.match(/.{1,4}/g)?.join('-') || code
-
-                console.log('')
-                console.log(chalk.cyan('╭╼━≪• 𝐔𝐋𝐓𝐈𝐌𝐀𝐓𝐄_𝟏𝟎𝟎 𝐏𝐀𝐈𝐑𝐈𝐍𝐆 •≫━╾╮'))
-                console.log(
-                    chalk.black(chalk.bgGreen(' 🔑 PAIRING CODE: ')),
-                    chalk.bold.white(` ${code} `)
-                )
-                console.log(chalk.cyan('╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯'))
-                console.log(
-                    chalk.yellow(
-                        '\nEnter this code in WhatsApp > Settings > Linked Devices > Link a Device.\n'
-                    )
-                )
-            } catch (error) {
-                pairingRequested = false
-                log.error('Error requesting pairing code:', error?.message || error)
-            }
-        }
-
-        // ------------------------------------------
         // CONNECTION HANDLING
         // ------------------------------------------
 
@@ -445,9 +356,6 @@ async function startUltimate100() {
 
             if (connection === 'connecting') {
                 log.connection('🔄 Connecting to WhatsApp...')
-                if (usePairingCode && !sock.authState.creds.registered) {
-                    triggerPairingCode().catch(err => log.error('Pairing trigger error:', err))
-                }
             }
 
             if (connection === 'open') {
@@ -526,7 +434,7 @@ async function startUltimate100() {
                 if (isLoggedOut) {
                     try {
                         rmSync(sessionPath, { recursive: true, force: true })
-                        log.warning('Session folder deleted. Please re-authenticate.')
+                        log.warning('Session folder deleted. Set a fresh SESSION_ID in .env and restart.')
                     } catch (error) {
                         log.error('Error deleting session:', error)
                     }
