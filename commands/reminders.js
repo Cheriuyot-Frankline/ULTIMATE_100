@@ -3,6 +3,7 @@ const path = require('path')
 
 const DATA_DIR = path.join(process.cwd(), 'data')
 const DATA_FILE = path.join(DATA_DIR, 'reminders.json')
+const TIME_ZONE = 'Africa/Nairobi'
 
 const DAY = 24 * 60 * 60 * 1000
 const RETRY_DELAY = 5 * 60 * 1000
@@ -182,36 +183,143 @@ async function setNotificationNumber(sock, chatId, message, args) {
 }
 
 // ================================
-// DURATION PARSER
+// TIME & DURATION PARSERS (EAT)
 // ================================
 
-function parseDuration(value) {
-    const match = /^(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)$/i.exec(
-        (value || '').trim()
-    )
+function getNairobiParts(timestamp = Date.now()) {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23'
+    })
 
-    if (!match) return null
+    const map = {}
+    for (const part of formatter.formatToParts(new Date(timestamp))) {
+        if (part.type !== 'literal') {
+            map[part.type] = Number(part.value)
+        }
+    }
+    return map
+}
 
-    const amount = Number(match[1])
-    if (!Number.isSafeInteger(amount) || amount < 1) {
-        return null
+function nairobiWallClockToUtcMs(year, month, day, hour, minute) {
+    // Africa/Nairobi is UTC+3 year-round, so wall clock minus 3 hours gives exact UTC ms.
+    const utcMs = Date.UTC(year, month - 1, day, hour - 3, minute, 0, 0)
+    return Number.isSafeInteger(utcMs) ? utcMs : null
+}
+
+function parseClockTimeToDueAt(token, nextToken = '', now = Date.now()) {
+    const raw = String(token || '').trim()
+    const match = /^(\d{1,2}):(\d{2})(am|pm)?$/i.exec(raw)
+    if (!match) return { dueAt: null, consumed: 0 }
+
+    let hour = Number(match[1])
+    const minute = Number(match[2])
+    let meridiem = (match[3] || '').toLowerCase()
+    let consumed = 1
+
+    if (!meridiem && /^(am|pm)$/i.test(String(nextToken || '').trim())) {
+        meridiem = String(nextToken).trim().toLowerCase()
+        consumed = 2
     }
 
-    const unit = match[2].toLowerCase()
-    let multiplier
+    if (minute < 0 || minute > 59) return { dueAt: null, consumed: 0 }
 
-    if (['m', 'min', 'mins', 'minute', 'minutes'].includes(unit)) {
-        multiplier = 60000
-    } else if (['h', 'hr', 'hrs', 'hour', 'hours'].includes(unit)) {
-        multiplier = 60 * 60 * 1000
-    } else if (['d', 'day', 'days'].includes(unit)) {
-        multiplier = DAY
-    } else {
-        multiplier = 7 * DAY
+    if (meridiem) {
+        if (hour < 1 || hour > 12) return { dueAt: null, consumed: 0 }
+        if (meridiem === 'am') {
+            hour = hour === 12 ? 0 : hour
+        } else {
+            hour = hour === 12 ? 12 : hour + 12
+        }
+    } else if (hour < 0 || hour > 23) {
+        return { dueAt: null, consumed: 0 }
     }
 
-    const dueAt = Date.now() + amount * multiplier
-    return Number.isSafeInteger(dueAt) ? dueAt : null
+    const today = getNairobiParts(now)
+    let dueAt = nairobiWallClockToUtcMs(today.year, today.month, today.day, hour, minute)
+    if (!dueAt) return { dueAt: null, consumed: 0 }
+
+    // If the target time today has already passed, schedule for the next occurrence tomorrow.
+    if (dueAt <= now) {
+        const tomorrow = getNairobiParts(now + DAY)
+        dueAt = nairobiWallClockToUtcMs(tomorrow.year, tomorrow.month, tomorrow.day, hour, minute)
+    }
+
+    return { dueAt, consumed }
+}
+
+function unitToMs(unitStr) {
+    const unit = String(unitStr || '').toLowerCase()
+    if (['m', 'min', 'mins', 'minute', 'minutes'].includes(unit)) return 60000
+    if (['h', 'hr', 'hrs', 'hour', 'hours'].includes(unit)) return 60 * 60 * 1000
+    if (['d', 'day', 'days'].includes(unit)) return DAY
+    if (['w', 'week', 'weeks'].includes(unit)) return 7 * DAY
+    return null
+}
+
+function parseCompoundDuration(args = [], now = Date.now()) {
+    let totalMs = 0
+    let i = 0
+    let matchedAny = false
+
+    while (i < args.length) {
+        const current = String(args[i] || '').trim()
+        const next = String(args[i + 1] || '').trim()
+
+        // Case 1: attached number + unit, e.g. "1hr", "30m", "2d"
+        const attached = /^(\d+)([a-zA-Z]+)$/.exec(current)
+        if (attached) {
+            const amount = Number(attached[1])
+            const ms = unitToMs(attached[2])
+            if (!Number.isSafeInteger(amount) || amount < 1 || !ms) break
+            totalMs += amount * ms
+            matchedAny = true
+            i += 1
+            continue
+        }
+
+        // Case 2: separated number then unit, e.g. "1" "hr", "30" "mins"
+        if (/^\d+$/.test(current) && next) {
+            const amount = Number(current)
+            const ms = unitToMs(next)
+            if (!Number.isSafeInteger(amount) || amount < 1 || !ms) break
+            totalMs += amount * ms
+            matchedAny = true
+            i += 2
+            continue
+        }
+
+        break
+    }
+
+    if (!matchedAny || totalMs <= 0) {
+        return { dueAt: null, consumed: 0 }
+    }
+
+    const dueAt = now + totalMs
+    return {
+        dueAt: Number.isSafeInteger(dueAt) ? dueAt : null,
+        consumed: i
+    }
+}
+
+function parseReminderSchedule(args = [], now = Date.now()) {
+    if (!Array.isArray(args) || !args.length) {
+        return { dueAt: null, consumed: 0 }
+    }
+
+    const clockResult = parseClockTimeToDueAt(args[0], args[1], now)
+    if (clockResult.dueAt) {
+        return clockResult
+    }
+
+    return parseCompoundDuration(args, now)
 }
 
 // ================================
@@ -220,7 +328,7 @@ function parseDuration(value) {
 
 function formatDate(timestamp) {
     return new Intl.DateTimeFormat('en-KE', {
-        timeZone: 'Africa/Nairobi',
+        timeZone: TIME_ZONE,
         dateStyle: 'medium',
         timeStyle: 'short'
     }).format(new Date(timestamp))
@@ -250,25 +358,16 @@ function getQuotedMessageId(message) {
 // ================================
 
 async function createReminder(sock, chatId, message, args) {
-    let duration = args[0]
-    let descriptionStart = 1
-
-    if (/^\d+$/.test(args[0] || '') && args[1]) {
-        duration = `${args[0]} ${args[1]}`
-        descriptionStart = 2
-    }
-
-    const description = args.slice(descriptionStart).join(' ').trim()
-
-    if (!duration || !description) {
+    if (!args.length) {
         await sock.sendMessage(chatId, {
             text: formatCard([
                 '⏰ *Reminder Help*',
                 '',
                 '• `.remind 30m Review notes`',
-                '• `.remind 1hr Cook supper`',
-                '• `.remind 1d Submit assignment`',
-                '• `.remind 1w Complete project`',
+                '• `.remind 1hr 30 mins Cook supper`',
+                '• `.remind 9:45 Morning check-in`',
+                '• `.remind 8:30pm Call client`',
+                '• `.remind 1d 6h Submit task`',
                 '• `.remind no 254713135621`',
                 '',
                 '🔔 Reminders repeat every 24h for tasks over 1 day.',
@@ -278,23 +377,27 @@ async function createReminder(sock, chatId, message, args) {
         return
     }
 
-    const dueAt = parseDuration(duration)
+    const now = Date.now()
+    const { dueAt, consumed } = parseReminderSchedule(args, now)
+    const description = args.slice(consumed).join(' ').trim()
 
-    if (!dueAt) {
+    if (!dueAt || !description) {
         await sock.sendMessage(chatId, {
             text: formatCard([
-                '❌ *Invalid Duration*',
+                '❌ *Invalid Time or Task*',
                 '',
-                'Examples: `30m`, `1hr`, `2 days`, `1w`'
+                'Examples:',
+                '• `.remind 1hr 30 mins Study`',
+                '• `.remind 9:45 Check email`',
+                '• `.remind 2d Submit report`'
             ])
         }, { quoted: message })
         return
     }
 
-    const now = Date.now()
     const totalDuration = dueAt - now
 
-    // For short reminders (< 24h), alert at dueAt; for longer ones, alert every 24h until dueAt
+    // For short reminders (<= 24h), alert at dueAt; for longer ones, alert every 24h until dueAt
     const nextReminderAt = totalDuration <= DAY ? dueAt : now + DAY
 
     const reminder = {
@@ -592,12 +695,10 @@ async function checkReminders() {
                 reminder.nextReminderAt = Math.min(nextTime, reminder.dueAt)
                 stateChanged = true
             } catch (error) {
-    console.error('[REMINDERS] Delivery failed:', error?.message || error)
-
-    reminder.nextReminderAt = Date.now() + RETRY_DELAY
-
-    stateChanged = true
-}
+                console.error('[REMINDERS] Delivery failed:', error?.message || error)
+                reminder.nextReminderAt = Date.now() + RETRY_DELAY
+                stateChanged = true
+            }
         }
 
         if (stateChanged) {
